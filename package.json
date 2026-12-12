@@ -1,0 +1,25 @@
+{
+  "name": "threstore-app",
+  "version": "1.0.0",
+  "description": "Threstore 桌面客户端 —— Steam 式分片并发、断点续传下载器",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js",
+    "pack": "electron-builder"
+  },
+  "author": "Threstore",
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^30.0.0",
+    "electron-builder": "^24.13.3"
+  },
+  "build": {
+    "appId": "com.threstore.client",
+    "productName": "Threstore",
+    "files": ["src/**/*"],
+    "win": { "target": "nsis" },
+    "linux": { "target": "AppImage" },
+    "mac": { "target": "dmg" }
+  }
+}

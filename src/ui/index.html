@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Threstore 客户端</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- 顶部栏 -->
+  <header class="topbar">
+    <div class="brand"><span class="mark">Y</span> Threstore <span class="tag">CLIENT</span></div>
+    <div class="topbar-right">
+      <span id="serverLabel" class="muted">—</span>
+      <span id="userLabel"></span>
+      <button id="logoutBtn" class="btn-ghost hidden">退出登录</button>
+    </div>
+  </header>
+
+  <!-- 登录视图 -->
+  <section id="loginView" class="view">
+    <div class="login-card">
+      <h1>登录 Threstore</h1>
+      <p class="muted">连接服务器以同步你的游戏库</p>
+      <label>服务器地址</label>
+      <input id="serverInput" type="text" placeholder="http://127.0.0.1:5000">
+      <div class="tabs">
+        <button class="tab active" data-tab="login">登录</button>
+        <button class="tab" data-tab="register">注册</button>
+      </div>
+      <label>账号</label>
+      <input id="usernameInput" type="text" autocomplete="username">
+      <label>密码</label>
+      <input id="passwordInput" type="password" autocomplete="current-password">
+      <label id="nicknameWrap" class="hidden">昵称</label>
+      <input id="nicknameInput" type="text" class="hidden">
+      <button id="authBtn" class="btn-primary">登录</button>
+      <p id="authError" class="error"></p>
+    </div>
+  </section>
+
+  <!-- 主视图 -->
+  <section id="mainView" class="view hidden">
+    <nav class="sidebar">
+      <button class="nav-item active" data-nav="library">我的库</button>
+      <button class="nav-item" data-nav="store">商店</button>
+      <button class="nav-item" data-nav="downloads">下载队列</button>
+    </nav>
+    <main class="content">
+      <div id="page-library" class="page">
+        <div class="page-head"><h2>我的库</h2><button id="claimBtn" class="btn-ghost">每日签到</button></div>
+        <div id="gameList" class="game-grid"></div>
+      </div>
+      <div id="page-downloads" class="page hidden">
+        <div class="page-head"><h2>下载队列</h2></div>
+        <div id="downloadList" class="download-list"></div>
+      </div>
+      <div id="page-store" class="page hidden">
+        <div class="page-head"><h2>商店</h2><p class="muted">在网页端购买后，回到此处即可下载安装。</p></div>
+      </div>
+    </main>
+  </section>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="app.js"></script>
+</body>
+</html>

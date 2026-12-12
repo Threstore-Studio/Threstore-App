@@ -1,0 +1,113 @@
+/* Threstore 客户端 —— MONO 黑白灰设计语言（与网页端一致） */
+:root {
+  --bg: #0d0d0d;
+  --panel: #171717;
+  --panel-2: #1e1e1e;
+  --line: #2c2c2c;
+  --text: #ededed;
+  --muted: #8a8a8a;
+  --white: #ffffff;
+  --radius: 12px;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 14px;
+  height: 100vh;
+  overflow: hidden;
+}
+.hidden { display: none !important; }
+.muted { color: var(--muted); }
+.error { color: #ff6b6b; min-height: 18px; margin-top: 8px; }
+
+.topbar {
+  height: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 22px;
+  border-bottom: 1px solid var(--line);
+  background: linear-gradient(180deg, #141414, #0d0d0d);
+}
+.brand { font-weight: 800; letter-spacing: 1px; font-size: 16px; }
+.brand .mark {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; background: var(--white); color: #000;
+  border-radius: 7px; margin-right: 8px; font-size: 15px;
+}
+.brand .tag { font-size: 10px; color: var(--muted); border: 1px solid var(--line); padding: 2px 6px; border-radius: 5px; margin-left: 6px; }
+.topbar-right { display: flex; align-items: center; gap: 14px; }
+
+.view { height: calc(100vh - 56px); }
+/* 登录 */
+#loginView { display: flex; align-items: center; justify-content: center; }
+.login-card {
+  width: 380px; background: var(--panel); border: 1px solid var(--line);
+  border-radius: var(--radius); padding: 30px;
+  background-image: radial-gradient(#ffffff08 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+.login-card h1 { font-size: 22px; margin-bottom: 6px; }
+.login-card label { display: block; color: var(--muted); margin: 14px 0 6px; font-size: 12px; }
+.login-card input {
+  width: 100%; padding: 10px 12px; background: #0f0f0f;
+  border: 1px solid var(--line); border-radius: 8px; color: var(--text); outline: none;
+}
+.login-card input:focus { border-color: #666; }
+.tabs { display: flex; gap: 6px; margin-top: 18px; border-bottom: 1px solid var(--line); }
+.tab { flex: 1; padding: 9px; background: none; border: none; color: var(--muted); cursor: pointer; font-size: 14px; }
+.tab.active { color: var(--white); border-bottom: 2px solid var(--white); }
+
+.btn-primary {
+  width: 100%; margin-top: 18px; padding: 11px; background: var(--white); color: #000;
+  border: none; border-radius: 8px; font-weight: 700; cursor: pointer;
+}
+.btn-primary:hover { background: #d9d9d9; }
+.btn-ghost {
+  padding: 7px 12px; background: transparent; color: var(--text);
+  border: 1px solid var(--line); border-radius: 8px; cursor: pointer;
+}
+.btn-ghost:hover { border-color: #666; }
+
+/* 主界面 */
+#mainView { display: flex; }
+.sidebar { width: 190px; border-right: 1px solid var(--line); padding: 18px 12px; background: #101010; }
+.nav-item {
+  display: block; width: 100%; text-align: left; padding: 11px 14px; margin-bottom: 6px;
+  background: transparent; color: var(--muted); border: none; border-radius: 8px; cursor: pointer; font-size: 14px;
+}
+.nav-item:hover { background: var(--panel-2); color: var(--text); }
+.nav-item.active { background: var(--white); color: #000; font-weight: 700; }
+.content { flex: 1; padding: 26px 30px; overflow-y: auto; }
+.page-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; gap: 16px; }
+.page-head h2 { font-size: 22px; }
+
+.game-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px; }
+.game-card {
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 16px; display: flex; flex-direction: column; gap: 10px;
+}
+.game-card .num { font-size: 12px; color: var(--muted); letter-spacing: 2px; }
+.game-card h3 { font-size: 16px; }
+.game-card .meta { color: var(--muted); font-size: 12px; }
+.game-card .actions { display: flex; gap: 8px; margin-top: auto; }
+.game-card .actions button {
+  flex: 1; padding: 8px; border-radius: 7px; cursor: pointer; font-size: 13px;
+  border: 1px solid var(--line); background: transparent; color: var(--text);
+}
+.game-card .actions button.primary { background: var(--white); color: #000; border-color: var(--white); font-weight: 700; }
+
+.download-list { display: flex; flex-direction: column; gap: 12px; }
+.dl-item { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; }
+.dl-item .row { display: flex; justify-content: space-between; margin-bottom: 10px; }
+.bar { height: 8px; background: #000; border-radius: 4px; overflow: hidden; }
+.bar > i { display: block; height: 100%; background: var(--white); width: 0; transition: width .2s; }
+.dl-item .info { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; margin-top: 8px; }
+.dl-item .ctrls { display: flex; gap: 8px; margin-top: 10px; }
+
+.toast {
+  position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
+  background: var(--white); color: #000; padding: 11px 18px; border-radius: 8px; font-weight: 600;
+}
