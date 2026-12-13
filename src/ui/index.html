@@ -3,65 +3,187 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Threstore 客户端</title>
+  <title>Threstore</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <!-- 顶部栏 -->
-  <header class="topbar">
-    <div class="brand"><span class="mark">Y</span> Threstore <span class="tag">CLIENT</span></div>
-    <div class="topbar-right">
-      <span id="serverLabel" class="muted">—</span>
-      <span id="userLabel"></span>
-      <button id="logoutBtn" class="btn-ghost hidden">退出登录</button>
-    </div>
-  </header>
 
-  <!-- 登录视图 -->
-  <section id="loginView" class="view">
+  <!-- ============ 登录视图 ============ -->
+  <section id="loginView" class="login-view">
+    <div class="login-bg" aria-hidden="true">
+      <span></span><span></span><span></span>
+    </div>
     <div class="login-card">
-      <h1>登录 Threstore</h1>
-      <p class="muted">连接服务器以同步你的游戏库</p>
-      <label>服务器地址</label>
-      <input id="serverInput" type="text" placeholder="http://127.0.0.1:5000">
-      <div class="tabs">
-        <button class="tab active" data-tab="login">登录</button>
-        <button class="tab" data-tab="register">注册</button>
+      <div class="login-brand">
+        <div class="logo-mark">T</div>
+        <div>
+          <h1>Threstore</h1>
+          <p class="login-sub">GAME PLATFORM CLIENT</p>
+        </div>
       </div>
-      <label>账号</label>
-      <input id="usernameInput" type="text" autocomplete="username">
-      <label>密码</label>
-      <input id="passwordInput" type="password" autocomplete="current-password">
-      <label id="nicknameWrap" class="hidden">昵称</label>
-      <input id="nicknameInput" type="text" class="hidden">
-      <button id="authBtn" class="btn-primary">登录</button>
-      <p id="authError" class="error"></p>
+
+      <div class="login-tabs">
+        <button class="login-tab active" data-tab="login">登录</button>
+        <button class="login-tab" data-tab="register">注册</button>
+      </div>
+
+      <label class="field">
+        <span>服务器</span>
+        <input id="serverInput" type="text" placeholder="http://127.0.0.1:5000" spellcheck="false">
+      </label>
+      <label class="field">
+        <span>账号</span>
+        <input id="usernameInput" type="text" autocomplete="username" spellcheck="false">
+      </label>
+      <label class="field">
+        <span>密码</span>
+        <input id="passwordInput" type="password" autocomplete="current-password">
+      </label>
+      <label class="field hidden" id="nicknameWrap">
+        <span>昵称</span>
+        <input id="nicknameInput" type="text" spellcheck="false">
+      </label>
+
+      <button id="authBtn" class="btn btn-primary btn-block">登录</button>
+      <p id="authError" class="form-error"></p>
+      <p class="login-foot">登录后可在客户端浏览商店、下载游玩、与好友聊天。</p>
     </div>
   </section>
 
-  <!-- 主视图 -->
-  <section id="mainView" class="view hidden">
-    <nav class="sidebar">
-      <button class="nav-item active" data-nav="library">我的库</button>
-      <button class="nav-item" data-nav="store">商店</button>
-      <button class="nav-item" data-nav="downloads">下载队列</button>
-    </nav>
-    <main class="content">
-      <div id="page-library" class="page">
-        <div class="page-head"><h2>我的库</h2><button id="claimBtn" class="btn-ghost">每日签到</button></div>
-        <div id="gameList" class="game-grid"></div>
+  <!-- ============ 主界面 ============ -->
+  <div id="shell" class="shell hidden">
+
+    <!-- 顶部栏 -->
+    <header class="topbar">
+      <div class="brand" id="brandBtn">
+        <div class="logo-mark small">T</div>
+        <span class="brand-name">Threstore</span>
       </div>
-      <div id="page-downloads" class="page hidden">
-        <div class="page-head"><h2>下载队列</h2></div>
-        <div id="downloadList" class="download-list"></div>
+
+      <nav class="topnav" id="topnav">
+        <button class="topnav-item active" data-nav="store">商店</button>
+        <button class="topnav-item" data-nav="library">库</button>
+        <button class="topnav-item" data-nav="community">社区</button>
+        <button class="topnav-item" data-nav="downloads">
+          下载<span class="nav-badge hidden" id="dlBadge">0</span>
+        </button>
+      </nav>
+
+      <div class="topbar-right">
+        <div class="searchbox">
+          <svg viewBox="0 0 24 24" class="ico"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>
+          <input id="globalSearch" type="search" placeholder="搜索游戏、开发者、标签" spellcheck="false">
+        </div>
+
+        <button class="icon-btn" id="notifBtn" title="通知">
+          <svg viewBox="0 0 24 24" class="ico"><path d="M18 8a6 6 0 10-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"></path><path d="M10 21a2 2 0 004 0"></path></svg>
+          <span class="dot hidden" id="notifDot"></span>
+        </button>
+
+        <button class="icon-btn" id="friendsBtn" title="好友">
+          <svg viewBox="0 0 24 24" class="ico"><circle cx="9" cy="8" r="4"></circle><path d="M2 21c0-4 3.5-6 7-6s7 2 7 6"></path><path d="M17 4a4 4 0 010 8"></path><path d="M19 15c2.5.8 3 3 3 6"></path></svg>
+          <span class="dot hidden" id="friendDot"></span>
+        </button>
+
+        <button class="account-chip" id="accountBtn">
+          <span class="avatar" id="accountAvatar">T</span>
+          <span class="account-meta">
+            <span class="account-name" id="accountName">未登录</span>
+            <span class="account-level" id="accountLevel">Lv.0</span>
+          </span>
+        </button>
       </div>
-      <div id="page-store" class="page hidden">
-        <div class="page-head"><h2>商店</h2><p class="muted">在网页端购买后，回到此处即可下载安装。</p></div>
+    </header>
+
+    <!-- 主内容 -->
+    <main id="pageHost" class="page-host"></main>
+
+    <!-- 底部下载条 -->
+    <footer id="dlBar" class="dl-bar hidden">
+      <button class="dl-bar-main" id="dlBarOpen">
+        <span class="dl-bar-icon">
+          <svg viewBox="0 0 24 24" class="ico"><path d="M12 3v12"></path><path d="M7 11l5 5 5-5"></path><path d="M4 21h16"></path></svg>
+        </span>
+        <span class="dl-bar-info">
+          <span class="dl-bar-title" id="dlBarTitle">下载中</span>
+          <span class="dl-bar-sub" id="dlBarSub">—</span>
+        </span>
+        <span class="dl-bar-progress"><i id="dlBarFill"></i></span>
+        <span class="dl-bar-pct" id="dlBarPct">0%</span>
+      </button>
+      <div class="dl-bar-actions">
+        <button class="btn btn-ghost btn-sm" id="dlBarPause">暂停</button>
+        <button class="btn btn-ghost btn-sm" id="dlBarResume" hidden>继续</button>
       </div>
-    </main>
-  </section>
+    </footer>
+  </div>
+
+  <!-- 通知抽屉 -->
+  <aside id="notifPanel" class="drawer hidden">
+    <div class="drawer-head">
+      <h3>通知</h3>
+      <button class="icon-btn" id="notifClose">
+        <svg viewBox="0 0 24 24" class="ico"><path d="M6 6l12 12"></path><path d="M18 6L6 18"></path></svg>
+      </button>
+    </div>
+    <div class="drawer-body" id="notifList"></div>
+  </aside>
+
+  <!-- 好友抽屉 -->
+  <aside id="friendPanel" class="drawer drawer-wide hidden">
+    <div class="drawer-head">
+      <h3>好友</h3>
+      <button class="icon-btn" id="friendClose">
+        <svg viewBox="0 0 24 24" class="ico"><path d="M6 6l12 12"></path><path d="M18 6L6 18"></path></svg>
+      </button>
+    </div>
+    <div class="friend-layout">
+      <div class="friend-side">
+        <div class="friend-tools">
+          <input id="friendSearch" type="search" placeholder="搜索好友" spellcheck="false">
+          <button class="btn btn-ghost btn-sm" id="addFriendBtn">添加</button>
+        </div>
+        <div id="friendList" class="friend-list"></div>
+      </div>
+      <div class="chatpane" id="chatPane">
+        <div class="chat-empty">选择一个好友开始聊天</div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- 详情覆盖层 -->
+  <div id="detailOverlay" class="detail-overlay hidden"></div>
+
+  <!-- 账户菜单 -->
+  <div id="accountMenu" class="popmenu hidden">
+    <div class="popmenu-head">
+      <div class="avatar lg" id="menuAvatar">T</div>
+      <div>
+        <div class="popmenu-name" id="menuName">—</div>
+        <div class="popmenu-sub" id="menuSub">—</div>
+      </div>
+    </div>
+    <div class="popmenu-balance">
+      <div><span class="k">钱包</span><span class="v" id="menuMoney">¥0.00</span></div>
+      <div><span class="k">点数</span><span class="v" id="menuPoints">0</span></div>
+    </div>
+    <button class="popmenu-item" id="menuSettings">设置</button>
+    <button class="popmenu-item" id="menuWeb">在浏览器中打开商店</button>
+    <button class="popmenu-item" id="menuLogout">退出登录</button>
+  </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="app.js"></script>
+
+  <!-- 脚本按依赖顺序加载（不用 ES module，避免 file:// 下的 CORS 限制） -->
+  <script src="js/util.js"></script>
+  <script src="js/state.js"></script>
+  <script src="js/views/store.js"></script>
+  <script src="js/views/library.js"></script>
+  <script src="js/views/downloads.js"></script>
+  <script src="js/views/community.js"></script>
+  <script src="js/views/friends.js"></script>
+  <script src="js/views/settings.js"></script>
+  <script src="js/views/detail.js"></script>
+  <script src="js/app.js"></script>
 </body>
 </html>

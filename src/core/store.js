@@ -1,19 +1,48 @@
 'use strict';
 
 /**
- * 本地状态存储
+ * 本地状态存储 v2
  * ------------------------------------------------------------------
- * 用 JSON 文件持久化三类数据：
- *   - manifest：每个已安装应用的版本、构建 ID、文件 SHA-256（增量更新依据）
- *   - downloads：进行中的下载任务（断点续传由 downloader 的 .state.json 负责）
- *   - config：服务器地址、登录令牌等
+ * 单个 JSON 文件持久化，原子写入（写临时文件再 rename）避免崩溃损坏。
+ * 分五块：
+ *   config   服务器地址、账户令牌、加密后的凭据（用于换取应用级令牌）
+ *   settings 用户设置（下载目录、限速、并发、更新时段、界面、托盘、离线模式）
+ *   manifest 已安装应用清单（buildId/版本/SHA-256/游玩时长），是增量更新的依据
+ *   favorites / recent  库视图的收藏与最近游玩
+ *   queue / windowState 队列快照与窗口几何
  *
- * 零第三方依赖，原子写入避免崩溃时损坏文件。
+ * 零第三方依赖。
  */
 
 const fs = require('fs');
 const path = require('path');
-const crypto = require('crypto');
+
+const STORE_VERSION = 2;
+
+/** 默认设置：数值参考 Steam 客户端的默认行为（同时下载 1 个、不限速） */
+const DEFAULT_SETTINGS = {
+  downloadDir: '',            // 空表示使用 <dataDir>/apps
+  maxConcurrent: 1,           // 同时下载数（Steam 默认 1，其余排队）
+  maxSpeedBps: 0,             // 全局带宽上限，0 不限速
+  chunkConcurrency: 6,        // 单任务分片并发连接数
+  autoUpdate: true,           // 自动更新已安装应用
+  updateWindowEnabled: false, // 仅在指定时段自动更新
+  updateStart: '02:00',
+  updateEnd: '08:00',
+  theme: 'dark',              // dark | light
+  density: 'comfortable',     // comfortable | compact
+  offline: false,             // 离线模式：不请求网络，只用本地清单
+  startMinimized: false,
+  closeToTray: true,          // 关闭窗口时留在托盘（同 Steam）
+  runAtStartup: false,
+  notifications: true,
+  locale: 'zh',
+};
+
+function defaultDataDir() {
+  const home = process.env.HOME || process.env.USERPROFILE || require('os').homedir();
+  return path.join(home, '.threstore');
+}
 
 class LocalStore {
   /** @param {string} rootDir 客户端数据根目录，如 ~/.threstore */
@@ -21,14 +50,49 @@ class LocalStore {
     this.rootDir = rootDir;
     this.file = path.join(rootDir, 'store.json');
     this.data = this._load();
+    this._migrate();
+    this.save();
+  }
+
+  _empty() {
+    return {
+      version: STORE_VERSION,
+      config: {},
+      settings: { ...DEFAULT_SETTINGS },
+      manifest: {},
+      favorites: [],
+      recent: [],
+      queue: [],
+      windowState: {},
+    };
   }
 
   _load() {
     try {
-      return JSON.parse(fs.readFileSync(this.file, 'utf8'));
+      const raw = JSON.parse(fs.readFileSync(this.file, 'utf8'));
+      return Object.assign(this._empty(), raw);
     } catch (_e) {
-      return { manifest: {}, downloads: {}, config: {} };
+      return this._empty();
     }
+  }
+
+  /** 兼容 v1 数据：补齐缺失字段，保留原有 manifest/config */
+  _migrate() {
+    const d = this.data;
+    d.version = STORE_VERSION;
+    d.config = d.config || {};
+    d.settings = Object.assign({ ...DEFAULT_SETTINGS }, d.settings || {});
+    d.manifest = d.manifest || {};
+    if (!Array.isArray(d.favorites)) d.favorites = [];
+    if (!Array.isArray(d.recent)) d.recent = [];
+    if (!Array.isArray(d.queue)) d.queue = [];
+    d.windowState = d.windowState || {};
+    // 旧清单补游玩时长字段
+    Object.keys(d.manifest).forEach((id) => {
+      const m = d.manifest[id];
+      if (m.playtimeMin == null) m.playtimeMin = 0;
+      if (m.lastPlayed == null) m.lastPlayed = null;
+    });
   }
 
   save() {
@@ -38,7 +102,7 @@ class LocalStore {
     fs.renameSync(tmp, this.file);
   }
 
-  // ---------- config ----------
+  // ---------------- config ----------------
   getConfig(key, fallback) {
     return Object.prototype.hasOwnProperty.call(this.data.config, key)
       ? this.data.config[key] : fallback;
@@ -49,28 +113,62 @@ class LocalStore {
     this.save();
   }
 
-  // ---------- manifest（增量更新核心） ----------
-  /**
-   * 判断某个应用是否需要更新。
-   * 依据：本地记录的 buildId 是否与服务端一致；不一致则需重新下载。
-   */
+  get allConfig() { return { ...this.data.config }; }
+
+  // ---------------- settings ----------------
+  getSettings() {
+    return { ...DEFAULT_SETTINGS, ...this.data.settings };
+  }
+
+  getSetting(key, fallback) {
+    const s = this.getSettings();
+    return s[key] !== undefined ? s[key] : fallback;
+  }
+
+  setSetting(key, value) {
+    this.data.settings[key] = value;
+    this.save();
+  }
+
+  patchSettings(patch) {
+    Object.assign(this.data.settings, patch || {});
+    this.save();
+    return this.getSettings();
+  }
+
+  // ---------------- manifest（安装清单 / 增量更新） ----------------
+  /** 本地 buildId 与服务端不一致即需要更新 */
   needsUpdate(appid, buildId) {
     const m = this.data.manifest[appid];
     if (!m) return true;
     return String(m.buildId) !== String(buildId);
   }
 
-  /** 下载完成后登记：版本、构建号、SHA-256、安装路径 */
   markInstalled(appid, info) {
+    const prev = this.data.manifest[appid] || {};
     this.data.manifest[appid] = {
       buildId: info.buildId,
       version: info.version || '',
       sha256: info.sha256 || '',
       bytes: info.bytes || 0,
       path: info.path || '',
+      launchExe: info.launchExe || prev.launchExe || '',
+      launchArgs: info.launchArgs || prev.launchArgs || '',
       installedAt: new Date().toISOString(),
+      playtimeMin: prev.playtimeMin || 0,
+      lastPlayed: prev.lastPlayed || null,
     };
     this.save();
+  }
+
+  /** 累加游玩时长，供库里显示"共 X 小时 / 最近游玩" */
+  markPlayed(appid, minutes) {
+    const m = this.data.manifest[appid];
+    if (!m) return null;
+    m.playtimeMin = (m.playtimeMin || 0) + Math.max(0, Math.round(minutes));
+    m.lastPlayed = new Date().toISOString();
+    this.save();
+    return m;
   }
 
   getInstalled(appid) {
@@ -83,6 +181,7 @@ class LocalStore {
 
   uninstall(appid) {
     delete this.data.manifest[appid];
+    this.data.favorites = this.data.favorites.filter((id) => String(id) !== String(appid));
     this.save();
   }
 
@@ -92,26 +191,49 @@ class LocalStore {
     }));
   }
 
-  // ---------- downloads ----------
-  setDownload(appid, info) {
-    this.data.downloads[appid] = { ...info, updatedAt: new Date().toISOString() };
+  // ---------------- 收藏与最近 ----------------
+  isFavorite(appid) {
+    return this.data.favorites.some((id) => String(id) === String(appid));
+  }
+
+  toggleFavorite(appid) {
+    if (this.isFavorite(appid)) {
+      this.data.favorites = this.data.favorites.filter((id) => String(id) !== String(appid));
+      this.save();
+      return false;
+    }
+    this.data.favorites.push(Number(appid));
+    this.save();
+    return true;
+  }
+
+  getFavorites() { return this.data.favorites.slice(); }
+
+  addRecent(appid) {
+    this.data.recent = [
+      { appid: Number(appid), at: new Date().toISOString() },
+      ...this.data.recent.filter((r) => String(r.appid) !== String(appid)),
+    ].slice(0, 12);
     this.save();
   }
 
-  getDownloads() {
-    return this.data.downloads;
+  getRecent() { return this.data.recent.slice(); }
+
+  // ---------------- 队列快照 ----------------
+  saveQueue(entries) {
+    this.data.queue = entries;
+    this.save();
   }
 
-  clearDownload(appid) {
-    delete this.data.downloads[appid];
+  loadQueue() { return this.data.queue.slice(); }
+
+  // ---------------- 窗口几何 ----------------
+  getWindowState() { return { ...this.data.windowState }; }
+
+  setWindowState(state) {
+    this.data.windowState = { ...this.data.windowState, ...state };
     this.save();
   }
 }
 
-/** 获取默认数据目录（跨平台） */
-function defaultDataDir() {
-  const home = process.env.HOME || process.env.USERPROFILE || require('os').homedir();
-  return path.join(home, '.threstore');
-}
-
-module.exports = { LocalStore, defaultDataDir };
+module.exports = { LocalStore, defaultDataDir, DEFAULT_SETTINGS };

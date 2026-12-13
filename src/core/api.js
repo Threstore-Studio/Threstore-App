@@ -1,38 +1,41 @@
 'use strict';
 
 /**
- * Threstore 服务端 API 客户端
+ * Threstore 服务端 API 客户端 v2
  * ------------------------------------------------------------------
- * 对接 app.py 中的两套接口：
- *   - /api/client/v1/*        账户级（登录、游戏库、云存档、好友、商店）
- *   - /api/threstore/v1/*   应用级（需要针对单个 appid 的客户端令牌）
+ * 对接 app.py 的接口：
+ *   - /api/client/v1/*      账户级（登录、库、商店、社交、社区、云存档）
+ *   - /api/threstore/v1/*   应用级（单 appid 的客户端令牌：安装信息、构建、成就、云存档）
  *
- * 只使用全局 fetch（Node 18+ / Electron 30 内置），零第三方依赖。
+ * 只使用全局 fetch（Node 18+ / Electron 内置），零第三方依赖。
  */
 
 class ApiClient {
   /**
    * @param {string} baseUrl 站点根地址，如 http://127.0.0.1:5000
+   * @param {object} [opts]
+   * @param {boolean} [opts.offline] 离线模式：所有请求直接失败，由上层使用本地缓存
    */
-  constructor(baseUrl) {
+  constructor(baseUrl, opts = {}) {
     this.baseUrl = String(baseUrl || '').replace(/\/+$/, '');
     this.accountToken = null;   // /api/client/v1 的 Bearer token
     this.appTokens = {};        // appid -> 应用客户端令牌
+    this.offline = Boolean(opts.offline);
+    this.onUnauthorized = null; // 回调：令牌失效时通知主进程
   }
 
-  /** 构造带基础头的 RequestInit */
   _init(method, body, token) {
     const init = { method, headers: { Accept: 'application/json' } };
     if (body != null) {
       init.headers['Content-Type'] = 'application/json';
       init.body = JSON.stringify(body);
     }
-    if (token) init.headers['Authorization'] = `Bearer ${token}`;
+    if (token) init.headers.Authorization = `Bearer ${token}`;
     return init;
   }
 
-  /** 统一请求：解析 JSON，非 ok 抛出带服务端 error 的错误 */
   async request(method, route, body, token) {
+    if (this.offline) throw new Error('离线模式下无法访问服务器。');
     const url = this.baseUrl + route;
     let res;
     try {
@@ -46,6 +49,7 @@ class ApiClient {
     } catch (_e) {
       throw new Error(`服务端返回了非 JSON 响应（HTTP ${res.status}）`);
     }
+    if (res.status === 401 && this.onUnauthorized) this.onUnauthorized();
     if (!res.ok || data.ok === false) {
       const err = new Error(data.error || `请求失败（HTTP ${res.status}）`);
       err.status = res.status;
@@ -55,7 +59,14 @@ class ApiClient {
     return data;
   }
 
-  // ---------------- 账户级 API（/api/client/v1） ----------------
+  /** 把服务端返回的相对路径（如 /art/1/header.svg）转成绝对 URL */
+  abs(pathOrUrl) {
+    if (!pathOrUrl) return '';
+    if (/^https?:\/\//.test(pathOrUrl)) return pathOrUrl;
+    return this.baseUrl + (pathOrUrl.startsWith('/') ? '' : '/') + pathOrUrl;
+  }
+
+  // ---------------- 账户 ----------------
 
   async login(username, password) {
     const data = await this.request('POST', '/api/client/v1/login', { username, password }, null);
@@ -81,25 +92,85 @@ class ApiClient {
     }
   }
 
+  // ---------------- 游戏库 ----------------
+
   async library() {
     return this.request('GET', '/api/client/v1/library');
+  }
+
+  async appDetail(appid) {
+    return this.request('GET', `/api/client/v1/apps/${appid}`);
   }
 
   async addToLibrary(appid) {
     return this.request('POST', '/api/client/v1/library/add', { appid });
   }
 
-  /** 内容下载地址（返回二进制流，交给下载引擎处理） */
   contentUrl(appid) {
     return this.baseUrl + `/api/client/v1/apps/${appid}/content`;
   }
 
-  /** 上报运行时长与安装状态 */
   async reportState(appid, minutes, installed) {
     return this.request('POST', `/api/client/v1/apps/${appid}/state`, { minutes, installed });
   }
 
-  // ---------------- 云存档（/api/client/v1） ----------------
+  // ---------------- 商店 ----------------
+
+  async store() {
+    return this.request('GET', '/api/client/v1/store');
+  }
+
+  /**
+   * 搜索/浏览。sort 与后端 SORTS 对应（relevance / price / release / sales ...）
+   * @param {{term?:string, tag?:string, sort?:string}} params
+   */
+  async browse(params = {}) {
+    const qs = new URLSearchParams();
+    if (params.term) qs.set('term', params.term);
+    if (params.tag) qs.set('tag', params.tag);
+    if (params.sort) qs.set('sort', params.sort);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return this.request('GET', `/api/client/v1/browse${suffix}`);
+  }
+
+  async storeApp(appid) {
+    return this.request('GET', `/api/client/v1/store/apps/${appid}`);
+  }
+
+  async news(appid) {
+    return this.request('GET', `/api/client/v1/apps/${appid}/news`);
+  }
+
+  // ---------------- 社区 ----------------
+
+  async community(params = {}) {
+    const qs = new URLSearchParams();
+    if (params.section) qs.set('section', params.section);
+    if (params.appid) qs.set('appid', params.appid);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return this.request('GET', `/api/client/v1/community${suffix}`);
+  }
+
+  // ---------------- 社交 ----------------
+
+  async social() {
+    return this.request('GET', '/api/client/v1/social');
+  }
+
+  async thread(uid, body) {
+    return this.request('POST', `/api/client/v1/social/thread/${uid}`, body ? { body } : {});
+  }
+
+  async addFriend(username) {
+    return this.request('POST', '/api/client/v1/social/friends', { username });
+  }
+
+  /** 上报在线状态：playing=true 时带 appid；{offline:true} 表示下线 */
+  async presence(payload) {
+    return this.request('POST', '/api/client/v1/presence', payload || {});
+  }
+
+  // ---------------- 云存档 ----------------
 
   async cloudList(appid) {
     return this.request('GET', `/api/client/v1/apps/${appid}/cloud`);
@@ -109,9 +180,19 @@ class ApiClient {
     return this.baseUrl + `/api/client/v1/apps/${appid}/cloud/${encodeURIComponent(name)}`;
   }
 
-  // ---------------- 应用级 API（/api/threstore/v1） ----------------
+  async cloudVersions(appid, name) {
+    return this.request('GET', `/api/threstore/v1/apps/${appid}/cloud/${encodeURIComponent(name)}/versions`,
+      null, this.appTokens[appid]);
+  }
 
-  /** 用账号密码换取某个 appid 的应用令牌 */
+  async cloudRestore(appid, name, versionId) {
+    return this.request('POST', `/api/threstore/v1/apps/${appid}/cloud/${encodeURIComponent(name)}/restore`,
+      { version_id: versionId }, this.appTokens[appid]);
+  }
+
+  // ---------------- 应用级（app token） ----------------
+
+  /** 用账号密码换取某个 appid 的应用令牌；调用方需保证凭据可用 */
   async appAuth(username, password, appid) {
     const data = await this.request('POST', '/api/threstore/v1/auth',
       { username, password, appid }, null);
@@ -119,13 +200,11 @@ class ApiClient {
     return data;
   }
 
-  /** 查询应用的安装信息与当前构建（含下载相对路径、字节数） */
   async appInstall(appid) {
     return this.request('GET', `/api/threstore/v1/apps/${appid}/install`,
       null, this.appTokens[appid]);
   }
 
-  /** 构建二进制下载地址（供下载引擎使用，需带应用令牌头） */
   buildUrl(appid) {
     return this.baseUrl + `/api/threstore/v1/apps/${appid}/build`;
   }

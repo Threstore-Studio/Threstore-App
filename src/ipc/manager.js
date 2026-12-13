@@ -1,95 +1,393 @@
 'use strict';
 
 /**
- * 下载管理器（主进程侧）
+ * 下载与安装管理器（主进程侧）
  * ------------------------------------------------------------------
- * 负责：把 API 查询、断点续传、清单登记串成完整流程，
- *       并维护运行中的任务表，供 IPC 层调用（暂停/继续/取消）。
+ * 把「查询构建信息 → 入队下载 → 校验 → 解压 → 登记清单」串成一条流水线：
+ *
+ *   api.appAuth → api.appInstall → DownloadQueue → DownloadTask（分片/断点/限速）
+ *        → SHA-256 校验 → extractZip → findLaunchTarget → store.markInstalled
+ *
+ * 安装包如果是 zip（Steam 的 depot 包同理），会真正解压到安装目录，
+ * 这样「下载完成」之后游戏是可启动的，而不是只落一个压缩包。
  */
 
 const fs = require('fs');
 const path = require('path');
+const { DownloadQueue } = require('../core/queue');
 const { DownloadTask } = require('../core/downloader');
-const { ApiClient } = require('../core/api');
+const { extractZip, findLaunchTarget } = require('../core/extract');
+const { GameRunner } = require('../core/gameRunner');
+
+/** 读取文件前 4 字节判断是否为 zip（PK\x03\x04） */
+function isZipFile(file) {
+  try {
+    const fd = fs.openSync(file, 'r');
+    const buf = Buffer.alloc(4);
+    fs.readSync(fd, buf, 0, 4, 0);
+    fs.closeSync(fd);
+    return buf[0] === 0x50 && buf[1] === 0x4b;
+  } catch (_e) {
+    return false;
+  }
+}
+
+function dirSize(dir) {
+  let total = 0;
+  const walk = (d) => {
+    let list;
+    try { list = fs.readdirSync(d, { withFileTypes: true }); } catch (_e) { return; }
+    list.forEach((it) => {
+      const p = path.join(d, it.name);
+      if (it.isDirectory()) walk(p);
+      else {
+        try { total += fs.statSync(p).size; } catch (_e) { /* ignore */ }
+      }
+    });
+  };
+  walk(dir);
+  return total;
+}
 
 class DownloadManager {
   /**
-   * @param {LocalStore} store 本地存储
-   * @param {ApiClient} api API 客户端
-   * @param {string} installRoot 应用安装根目录
-   * @param {function} emitEvent 向渲染进程推送事件的函数 (channel, payload)
+   * @param {object} opts
+   * @param {LocalStore} opts.store
+   * @param {ApiClient} opts.api
+   * @param {string} opts.installRoot
+   * @param {function} opts.emitEvent (channel, payload) => void
+   * @param {function} [opts.getCredentials] 返回 {username, password}
+   * @param {object} [opts.logger]
    */
-  constructor(store, api, installRoot, emitEvent) {
-    this.store = store;
-    this.api = api;
-    this.installRoot = installRoot;
-    this.emitEvent = emitEvent || (() => {});
-    this.tasks = {}; // appid -> DownloadTask
+  constructor(opts) {
+    this.store = opts.store;
+    this.api = opts.api;
+    this.installRoot = opts.installRoot;
+    this.emitEvent = opts.emitEvent || (() => {});
+    this.getCredentials = opts.getCredentials || (() => ({}));
+    this.logger = opts.logger || null;
+
+    const settings = this.store.getSettings();
+    this.queue = new DownloadQueue({
+      maxConcurrent: settings.maxConcurrent,
+      maxSpeedBps: settings.maxSpeedBps,
+      logger: this.logger,
+    });
+    this.runner = new GameRunner({ logger: this.logger });
+
+    // appid -> 安装所需元数据（下载完成后使用）
+    this.pending = {};
+    this._bindQueue();
+    this._bindRunner();
+    this._throttleTimer = null;
   }
 
-  /** 下载并安装一个应用；返回 SHA-256 与安装信息 */
-  async install(appid, username, password) {
-    if (this.tasks[appid]) throw new Error('该应用正在下载中。');
+  // ---------------- 队列事件 → 渲染进程 ----------------
 
-    // 1. 取应用级令牌 + 安装信息（含当前构建）
-    if (!this.api.appTokens[appid]) {
-      await this.api.appAuth(username, password, appid);
+  _bindQueue() {
+    const push = () => this._schedulePush();
+    this.queue.on('change', () => {
+      // 队列结构变化时立即推送，保证 UI 状态同步
+      this._pushState();
+      this._persistQueue();
+    });
+    this.queue.on('progress', (view) => {
+      this.emitEvent('download-progress', view);
+      push();
+    });
+    this.queue.on('done', (view, result) => {
+      this._finishInstall(view.appid, result).catch((e) => {
+        this.logger && this.logger.error('安装失败', { appid: view.appid, error: e.message });
+        this.emitEvent('download-error', { appid: view.appid, error: e.message });
+        this._notify('安装失败', `${view.name}：${e.message}`);
+      });
+    });
+    this.queue.on('failed', (view) => {
+      this.emitEvent('download-error', { appid: view.appid, error: view.error });
+      this._notify('下载失败', `${view.name}：${view.error || '未知错误'}`);
+    });
+  }
+
+  _bindRunner() {
+    this.runner.on('start', ({ appid, pid, startedAt }) => {
+      this.store.addRecent(appid);
+      const game = this._nameOf(appid);
+      this.emitEvent('game-started', { appid, pid, startedAt, name: game });
+      this._notify('游戏已启动', game);
+      this._reportPresence(appid);
+    });
+    this.runner.on('exit', ({ appid, minutes }) => {
+      this.store.markPlayed(appid, minutes);
+      this.emitEvent('game-stopped', { appid, minutes });
+      this.api.reportState(appid, minutes, true).catch(() => { /* 离线可忽略 */ });
+      this._reportPresence(null);
+    });
+    this.runner.on('error', ({ appid, error }) => {
+      this.emitEvent('game-error', { appid, error });
+      this._notify('启动失败', error);
+    });
+  }
+
+  /** 进度节流：每 300ms 最多推送一次完整快照 */
+  _schedulePush() {
+    if (this._throttleTimer) return;
+    this._throttleTimer = setTimeout(() => {
+      this._throttleTimer = null;
+      this._pushState();
+    }, 300);
+  }
+
+  _pushState() {
+    this.emitEvent('queue-state', this.queue.getState());
+  }
+
+  /** 持久化队列快照，供下次启动恢复展示（不自动续传，交给用户决定） */
+  _persistQueue() {
+    this.store.saveQueue(this.queue.getState().entries.map((e) => ({
+      appid: e.appid, name: e.name, status: e.status, percent: e.percent, total: e.total,
+    })));
+  }
+
+  // ---------------- 安装流程 ----------------
+
+  /** 确保拿到应用级令牌（用登录时保存的凭据换取） */
+  async _ensureAppToken(appid) {
+    if (this.api.appTokens[appid]) return;
+    const { username, password } = this.getCredentials();
+    if (!username || !password) throw new Error('登录凭据已失效，请重新登录后再下载。');
+    await this.api.appAuth(username, password, appid);
+  }
+
+  /**
+   * 安装/更新一个应用（异步入队，立即返回）。
+   * @param {number} appid
+   * @param {string} [name]
+   */
+  async install(appid, name) {
+    const existing = this.queue.entries.find((e) => String(e.appid) === String(appid));
+    if (existing) {
+      // 已完成/失败/取消的条目可以直接替换；进行中的不允许重复入队
+      if (['done', 'failed', 'cancelled'].includes(existing.status)) {
+        this.queue.remove(appid);
+      } else {
+        throw new Error('该应用已在下载队列中。');
+      }
     }
+    await this._ensureAppToken(appid);
     const info = await this.api.appInstall(appid);
     const build = info.build;
     if (!build) throw new Error('该应用还没有可下载的构建。');
-    if (!this.store.needsUpdate(appid, build.id)) {
+
+    const already = !this.store.needsUpdate(appid, build.id);
+    if (already && this.store.getInstalled(appid) && this.store.getInstalled(appid).launchExe) {
       return { alreadyUpToDate: true, version: build.version };
     }
 
-    // 2. 准备目录
     const gameDir = path.join(this.installRoot, String(appid));
     fs.mkdirSync(gameDir, { recursive: true });
-    const safeName = String(build.filename || `app-${appid}.bin`).replace(/[^\w.\-]/g, '_');
-    const dest = path.join(gameDir, safeName);
+    const fileName = String(build.filename || `app-${appid}.bin`).replace(/[^\w.\-]/g, '_');
+    const dest = path.join(gameDir, fileName);
 
-    // 3. 建立下载任务（分片并发 + 断点续传）
+    // 磁盘空间预检查（Steam 也会在开始前检查可用空间）
+    try {
+      const free = fs.statfsSync ? fs.statfsSync(gameDir) : null;
+      if (free && free.bavail * free.bsize < Number(build.bytes) * 1.2) {
+        throw new Error('磁盘剩余空间不足，请清理后重试。');
+      }
+    } catch (e) {
+      if (/磁盘剩余空间不足/.test(e.message)) throw e;
+      // statfs 不可用时忽略检查
+    }
+
+    const settings = this.store.getSettings();
     const task = new DownloadTask({
       url: this.api.baseUrl + build.download,
       dest,
       total: Number(build.bytes),
       headers: { Authorization: `Bearer ${this.api.appTokens[appid]}` },
-      concurrency: Math.min(8, Math.max(2, (build.bytes / (4 * 1024 * 1024)) | 0 || 2)),
-      expectSha256: null, // 服务端 builds 表暂无哈希字段；下载后计算写入清单
+      concurrency: settings.chunkConcurrency || 6,
+      chunkSize: 2 * 1024 * 1024,
+      expectSha256: null,
+      limiter: this.queue.limiter, // 共享全局带宽额度
+      stateFile: path.join(gameDir, `.${fileName}.state.json`),
     });
-    this.tasks[appid] = task;
 
-    // 4. 事件透传
-    task.on('progress', (p) => {
-      this.store.setDownload(appid, { appid, percent: p.percent, downloaded: p.downloaded,
-        total: p.total, speedBps: p.speedBps, status: 'downloading' });
-      this.emitEvent('download-progress', { appid, ...p });
-    });
-    task.on('state', (state) => this.emitEvent('download-state', { appid, state }));
+    this.pending[appid] = {
+      appid,
+      name: name || info.name || `应用 ${appid}`,
+      build,
+      gameDir,
+      dest,
+      install: info.install || {},
+      update: !already,
+    };
 
-    // 5. 执行
-    try {
-      const result = await task.start();
-      this.store.markInstalled(appid, {
-        buildId: build.id, version: build.version, sha256: result.sha256,
-        bytes: result.bytes, path: result.path,
+    this.queue.add({ appid, name: this.pending[appid].name, task });
+    this.logger && this.logger.info('已加入下载队列', { appid, bytes: build.bytes, update: !already });
+    return { queued: true, version: build.version, bytes: Number(build.bytes) };
+  }
+
+  /** 下载完成后的落盘：校验已在 DownloadTask 内完成，这里负责解压与登记 */
+  async _finishInstall(appid, result) {
+    const meta = this.pending[appid];
+    if (!meta) return;
+    delete this.pending[appid];
+
+    const { build, gameDir, dest, install, name } = meta;
+    let launchExe = '';
+    let launchArgs = install.arguments || '';
+
+    if (isZipFile(dest)) {
+      const targetDir = path.join(gameDir, 'game');
+      // 覆盖安装前清空旧目录，避免残留旧版本文件
+      try { fs.rmSync(targetDir, { recursive: true, force: true }); } catch (_e) { /* ignore */ }
+      this.emitEvent('install-stage', { appid, stage: 'extracting', percent: 0 });
+      extractZip(dest, targetDir, (done, total) => {
+        this.emitEvent('install-stage', { appid, stage: 'extracting', percent: (done / total) * 100 });
       });
-      this.store.clearDownload(appid);
-      this.emitEvent('download-complete', { appid, version: build.version });
-      return { alreadyUpToDate: false, ...result, version: build.version };
-    } finally {
-      delete this.tasks[appid];
+      launchExe = findLaunchTarget(targetDir, install.launch) || '';
+      try { fs.unlinkSync(dest); } catch (_e) { /* 保留也无害 */ }
+      this.emitEvent('install-stage', { appid, stage: 'done', percent: 100 });
+    } else {
+      launchExe = dest;
     }
+
+    const sizeOnDisk = dirSize(gameDir);
+    this.store.markInstalled(appid, {
+      buildId: build.id,
+      version: build.version,
+      sha256: result.sha256,
+      bytes: sizeOnDisk || result.bytes,
+      path: gameDir,
+      launchExe,
+      launchArgs,
+    });
+    this.emitEvent('download-complete', {
+      appid, name, version: build.version, launchExe, bytes: sizeOnDisk || result.bytes,
+    });
+    this._notify('安装完成', `${name} ${build.version} 已就绪`);
+    // 安装完成后刷新队列快照
+    this._pushState();
   }
 
-  pause(appid) { const t = this.tasks[appid]; if (t) t.pause(); }
-  resume(appid) { const t = this.tasks[appid]; if (t) t.resume(); }
-  cancel(appid) { const t = this.tasks[appid]; if (t) t.cancel(); }
+  // ---------------- 启动游戏 ----------------
 
-  getRunning() {
-    return Object.keys(this.tasks).map((appid) => ({ appid,
-      paused: this.tasks[appid].paused, cancelled: this.tasks[appid].cancelled }));
+  launch(appid) {
+    const m = this.store.getInstalled(appid);
+    if (!m) throw new Error('该应用尚未安装。');
+    const exePath = m.launchExe || findLaunchTarget(m.path || path.join(this.installRoot, String(appid)), '');
+    if (!exePath) throw new Error('安装目录里没有找到可执行文件。');
+    try { fs.chmodSync(exePath, 0o755); } catch (_e) { /* Windows 忽略 */ }
+    return this.runner.launch(appid, {
+      exePath,
+      args: m.launchArgs || '',
+      cwd: path.dirname(exePath),
+      name: this._nameOf(appid),
+    });
   }
+
+  stop(appid) { return this.runner.stop(appid); }
+
+  // ---------------- 卸载 ----------------
+
+  uninstall(appid) {
+    const m = this.store.getInstalled(appid);
+    if (this.runner.isRunning(appid)) throw new Error('请先关闭正在运行的游戏。');
+    if (m && m.path) {
+      try { fs.rmSync(m.path, { recursive: true, force: true }); } catch (e) {
+        throw new Error(`删除安装目录失败：${e.message}`);
+      }
+    }
+    this.store.uninstall(appid);
+    this.emitEvent('uninstalled', { appid });
+    return true;
+  }
+
+  // ---------------- 更新检查 ----------------
+
+  /** 检查所有已安装应用是否有新构建；auto 模式下直接入队 */
+  async checkUpdates({ auto = false } = {}) {
+    const installed = this.store.allInstalled();
+    const found = [];
+    for (const item of installed) {
+      try {
+        await this._ensureAppToken(item.appid);
+        const info = await this.api.appInstall(item.appid);
+        if (info.build && this.store.needsUpdate(item.appid, info.build.id)) {
+          found.push({
+            appid: item.appid,
+            name: this._nameOf(item.appid),
+            from: item.version,
+            to: info.build.version,
+            bytes: Number(info.build.bytes),
+          });
+        }
+      } catch (_e) { /* 单个应用失败不影响整体 */ }
+    }
+    if (auto && found.length && this._withinUpdateWindow()) {
+      for (const f of found) {
+        try { await this.install(f.appid, f.name); } catch (_e) { /* ignore */ }
+      }
+    }
+    this.emitEvent('updates-found', found);
+    return found;
+  }
+
+  /** 是否处于允许自动更新的时段（跨零点也支持） */
+  _withinUpdateWindow() {
+    const s = this.store.getSettings();
+    if (!s.updateWindowEnabled) return true;
+    const [sh, sm] = String(s.updateStart || '02:00').split(':').map(Number);
+    const [eh, em] = String(s.updateEnd || '08:00').split(':').map(Number);
+    const now = new Date();
+    const cur = now.getHours() * 60 + now.getMinutes();
+    const start = sh * 60 + (sm || 0);
+    const end = eh * 60 + (em || 0);
+    if (start === end) return true;
+    if (start < end) return cur >= start && cur < end;
+    return cur >= start || cur < end; // 跨零点
+  }
+
+  // ---------------- 状态与设置 ----------------
+
+  setSettings(patch) {
+    const s = this.store.patchSettings(patch);
+    if (patch.maxConcurrent !== undefined) this.queue.setMaxConcurrent(s.maxConcurrent);
+    if (patch.maxSpeedBps !== undefined) this.queue.setRate(s.maxSpeedBps);
+    if (patch.downloadDir !== undefined) this.installRoot = s.downloadDir || this.installRoot;
+    this._pushState();
+    return s;
+  }
+
+  getState() {
+    return {
+      ...this.queue.getState(),
+      installing: Object.keys(this.pending).map(Number),
+      running: this.runner.getRunning(),
+    };
+  }
+
+  _nameOf(appid) {
+    const meta = this.pending[appid];
+    if (meta) return meta.name;
+    return `应用 ${appid}`;
+  }
+
+  /** 上报在线状态（playing 时带 appid，null 表示回到在线） */
+  _reportPresence(appid) {
+    if (this.api.offline) return;
+    const payload = appid ? { appid, playing: true } : { playing: false };
+    this.api.presence(payload).catch(() => { /* 心跳失败不打扰用户 */ });
+  }
+
+  _notify(title, body) {
+    this.emitEvent('notification', { title, body, at: Date.now() });
+  }
+
+  // 兼容旧接口
+  pause(appid) { return this.queue.pause(appid); }
+  resume(appid) { return this.queue.resume(appid); }
+  cancel(appid) { return this.queue.cancel(appid); }
 }
 
 module.exports = { DownloadManager };

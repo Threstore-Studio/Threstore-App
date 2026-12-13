@@ -1,12 +1,13 @@
 {
   "name": "threstore-app",
-  "version": "1.0.0",
-  "description": "Threstore 桌面客户端 —— Steam 式分片并发、断点续传下载器",
+  "version": "1.1.0",
+  "description": "Threstore 桌面客户端：Steam 式分片下载与队列调度，内置商店、社区、好友聊天、云存档与成就",
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
     "test": "node --test test/*.test.js",
-    "pack": "electron-builder"
+    "pack": "electron-builder",
+    "pack:dir": "electron-builder --dir"
   },
   "author": "Threstore",
   "license": "MIT",
@@ -17,9 +18,10 @@
   "build": {
     "appId": "com.threstore.client",
     "productName": "Threstore",
-    "files": ["src/**/*"],
-    "win": { "target": "nsis" },
-    "linux": { "target": "AppImage" },
-    "mac": { "target": "dmg" }
+    "directories": { "buildResources": "assets" },
+    "files": ["src/**/*", "assets/**/*", "package.json"],
+    "win": { "target": "nsis", "icon": "assets/icon.png" },
+    "linux": { "target": "AppImage", "icon": "assets/icon.png", "category": "Game" },
+    "mac": { "target": "dmg", "icon": "assets/icon.png" }
   }
 }
