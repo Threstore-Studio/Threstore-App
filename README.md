@@ -1,5 +1,11 @@
 # Threstore 桌面客户端
 
+<p align="center">
+  <a href="https://github.com/Threstore-Studio/Threstore-App">
+    <img src="docs/brand/banner.png" alt="Threstore" width="880">
+  </a>
+</p>
+
 Threstore 的 Electron 桌面客户端。在整个平台里它承担 Steam 客户端那一层职责：**浏览商店、管理游戏库、下载与更新、与好友聊天、同步云存档与成就**。
 
 下载层按 Steam 的思路重写：分片并发、断点续传、失败重试、SHA-256 校验、全局带宽限制与队列调度，并补上了「下完即安装」（解压归档、定位启动文件）。

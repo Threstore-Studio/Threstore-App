@@ -158,10 +158,13 @@ function mediaPath(rel) {
 function createTray() {
   // 无桌面环境（部分 Linux 服务器/容器）时托盘不可用，不能让启动失败
   try {
-    const iconPath = mediaPath('assets/tray.png');
+    const isMac = process.platform === 'darwin';
+    const iconPath = mediaPath(isMac ? 'assets/trayTemplate.png' : 'assets/tray.png');
     let image;
     if (fs.existsSync(iconPath)) image = nativeImage.createFromPath(iconPath);
     else image = nativeImage.createEmpty();
+    // macOS 菜单栏用模板图，随浅色/深色菜单栏自动反色
+    if (isMac && !image.isEmpty()) image.setTemplateImage(true);
     tray = new Tray(image);
   } catch (e) {
     log && log.warn('系统托盘不可用，改为常驻窗口模式', { error: e.message });
