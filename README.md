@@ -2,6 +2,20 @@
 
 Threstore 的 Electron 桌面客户端，核心是一套 **Steam 式下载引擎**：分片并发、断点续传、失败重试、完整性校验与增量检测。
 
+## 界面预览
+
+**登录**
+
+![登录](docs/screenshots/client-login.png)
+
+**我的库**
+
+![游戏库](docs/screenshots/client-library.png)
+
+**下载队列**
+
+![下载队列](docs/screenshots/client-downloads.png)
+
 ## 下载技术
 
 客户端并不直接照搬 Steam 的私有 SteamPipe 协议（depot / LZMA / AES / CDN），而是用标准 HTTP Range 在应用层实现同类能力：
