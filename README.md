@@ -2,7 +2,7 @@
 
 <p align="center">
   <a href="https://github.com/Threstore-Studio/Threstore-App">
-    <img src="docs/brand/banner.png" alt="Threstore" width="880">
+    <img src="docs/brand/logo-horizontal.png" alt="Threstore" width="760">
   </a>
 </p>
 
