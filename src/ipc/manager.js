@@ -80,6 +80,8 @@ class DownloadManager {
     this._bindQueue();
     this._bindRunner();
     this._throttleTimer = null;
+    this._remoteTimer = null;   // 服务端进度上报节流
+    this._remoteSnapshot = {};  // appid -> 最新进度（上报用）
   }
 
   // ---------------- 队列事件 → 渲染进程 ----------------
@@ -93,6 +95,16 @@ class DownloadManager {
     });
     this.queue.on('progress', (view) => {
       this.emitEvent('download-progress', view);
+      if (view && view.appid) {
+        const meta = this.pending[view.appid] || {};
+        this._remoteSnapshot[view.appid] = {
+          appid: view.appid, name: meta.name || `应用 ${view.appid}`, phase: 'downloading',
+          percent: Math.round(view.percent || 0), received: view.downloaded || 0,
+          total: view.total || 0, speed_bps: view.speedBps || 0,
+          eta_sec: view.etaSec || 0, status: 'active',
+        };
+        this._scheduleRemoteReport();
+      }
       push();
     });
     this.queue.on('done', (view, result) => {
@@ -103,6 +115,7 @@ class DownloadManager {
       });
     });
     this.queue.on('failed', (view) => {
+      this._reportRemoteFinal(view.appid, 'failed', view.name);
       this.emitEvent('download-error', { appid: view.appid, error: view.error });
       this._notify('下载失败', `${view.name}：${view.error || '未知错误'}`);
     });
@@ -126,6 +139,38 @@ class DownloadManager {
       this.emitEvent('game-error', { appid, error });
       this._notify('启动失败', error);
     });
+  }
+
+  /** 服务端进度上报节流：每 2 秒最多上报一次，避免刷接口 */
+  _scheduleRemoteReport() {
+    if (this._remoteTimer) return;
+    this._remoteTimer = setTimeout(() => {
+      this._remoteTimer = null;
+      this._flushRemoteReport();
+    }, 2000);
+  }
+
+  _flushRemoteReport() {
+    const items = [];
+    for (const appid of Object.keys(this._remoteSnapshot)) items.push(this._remoteSnapshot[appid]);
+    if (!items.length || !this.api || this.api.offline || !this.api.accountToken) return;
+    this.api.reportDownloads(items).catch(() => { /* 上报失败不影响下载 */ });
+  }
+
+  /** 标记某应用下载结束（done/failed/cancelled），立即上报 */
+  _reportRemoteFinal(appid, status, name) {
+    if (!appid || !this.api || this.api.offline || !this.api.accountToken) return;
+    const meta = this.pending[appid] || {};
+    const item = {
+      appid, name: name || meta.name || `应用 ${appid}`,
+      phase: status === 'done' ? 'done' : 'failed',
+      percent: status === 'done' ? 100 : (this._remoteSnapshot[appid] || {}).percent || 0,
+      received: (this._remoteSnapshot[appid] || {}).received || 0,
+      total: (this._remoteSnapshot[appid] || {}).total || 0,
+      speed_bps: 0, eta_sec: 0, status,
+    };
+    this.api.reportDownloads([item]).catch(() => {});
+    delete this._remoteSnapshot[appid];
   }
 
   /** 进度节流：每 300ms 最多推送一次完整快照 */
@@ -242,6 +287,10 @@ class DownloadManager {
       // 覆盖安装前清空旧目录，避免残留旧版本文件
       try { fs.rmSync(targetDir, { recursive: true, force: true }); } catch (_e) { /* ignore */ }
       this.emitEvent('install-stage', { appid, stage: 'extracting', percent: 0 });
+      if (this._remoteSnapshot[appid]) {
+        this._remoteSnapshot[appid].phase = 'extracting';
+        this._flushRemoteReport();
+      }
       extractZip(dest, targetDir, (done, total) => {
         this.emitEvent('install-stage', { appid, stage: 'extracting', percent: (done / total) * 100 });
       });
@@ -265,6 +314,7 @@ class DownloadManager {
     this.emitEvent('download-complete', {
       appid, name, version: build.version, launchExe, bytes: sizeOnDisk || result.bytes,
     });
+    this._reportRemoteFinal(appid, 'done', name);
     this._notify('安装完成', `${name} ${build.version} 已就绪`);
     // 安装完成后刷新队列快照
     this._pushState();

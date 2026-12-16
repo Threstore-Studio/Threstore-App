@@ -22,7 +22,7 @@ const EVENTS = new Set([
   'queue-state', 'download-progress', 'download-complete', 'download-error',
   'install-stage', 'notification', 'navigate', 'deep-link-install',
   'auth-expired', 'presence-ok', 'updates-found', 'game-started', 'game-stopped', 'game-error',
-  'uninstalled',
+  'uninstalled', 'inbox-updated', 'remote-download-progress', 'sync-status',
 ]);
 
 function on(channel, callback) {
@@ -106,6 +106,12 @@ contextBridge.exposeInMainWorld('api', {
   cloudRestore: (appid, name, versionId) => call('cloud:restore', appid, name, versionId),
   achievements: (appid) => call('achievements:list', appid),
   unlockAchievement: (appid, code) => call('achievements:unlock', appid, code),
+
+  // 联动：统一收件箱 / 下载进度 / 动态
+  inbox: () => call('inbox:get'),
+  inboxRead: (ids) => call('inbox:read', ids),
+  remoteDownloads: () => call('inbox:downloads'),
+  activity: (page) => call('inbox:activity', page),
 
   // 系统
   openExternal: (url) => call('shell:open', url),

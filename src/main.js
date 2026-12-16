@@ -255,6 +255,28 @@ function initCore() {
 // ---------------------------------------------------------------- 心跳
 
 const HEARTBEAT_MS = 60 * 1000;
+const INBOX_POLL_MS = 20 * 1000;
+let inboxPoll = null;
+let lastInboxSig = '';
+
+/** 轮询统一收件箱：未读数变化时推送给渲染层，并联动系统通知 */
+function pollInbox() {
+  if (!api.accountToken || api.offline) return;
+  api.inbox().then((data) => {
+    const counts = data.counts || {};
+    const unread = data.unread || 0;
+    const recent = (data.items || []).filter((i) => !i.read);
+    const sig = JSON.stringify([unread, recent.slice(0, 3).map((i) => i.id)]);
+    emit('inbox-updated', { unread, counts, items: data.items || [] });
+    if (sig !== lastInboxSig) {
+      if (lastInboxSig && recent.length) {
+        const top = recent[0];
+        if (top && top.kind === 'message') emit('notification', { title: top.title || '新私信', body: top.body || '', at: Date.now() });
+      }
+      lastInboxSig = sig;
+    }
+  }).catch(() => { /* 离线/抖动忽略 */ });
+}
 
 function startHeartbeat() {
   const tick = () => {
@@ -266,8 +288,11 @@ function startHeartbeat() {
     }).catch(() => { /* 网络抖动忽略 */ });
   };
   tick();
+  pollInbox();
   heartbeat = setInterval(tick, HEARTBEAT_MS);
+  inboxPoll = setInterval(pollInbox, INBOX_POLL_MS);
   if (heartbeat.unref) heartbeat.unref();
+  if (inboxPoll.unref) inboxPoll.unref();
 }
 
 // ---------------------------------------------------------------- IPC
@@ -435,6 +460,12 @@ function registerIpc() {
   handle('social:add', (username) => api.addFriend(username));
   handle('social:presence', (payload) => api.presence(payload || {}));
 
+  // ---- 联动：收件箱 / 下载进度 / 动态 ----
+  handle('inbox:get', () => api.inbox());
+  handle('inbox:read', (ids) => api.inboxRead(ids || null));
+  handle('inbox:downloads', () => api.downloads());
+  handle('inbox:activity', (page) => api.activity(page || 1));
+
   // ---- 下载 ----
   handle('download:install', (appid, name) => manager.install(appid, name));
   handle('download:update', (appid, name) => manager.install(appid, name));
@@ -527,6 +558,7 @@ app.on('open-url', (event, url) => {
 app.on('before-quit', () => {
   app.isQuitting = true;
   if (heartbeat) clearInterval(heartbeat);
+  if (inboxPoll) clearInterval(inboxPoll);
   if (log) log.flush();
 });
 

@@ -13,6 +13,7 @@
 
   let lastQueueSig = '';
   let notifUnread = 0;
+  let serverInbox = [];  // 服务端收件箱事件
 
   // ---------------------------------------------------------------- 路由
 
@@ -203,6 +204,10 @@
         notifUnread = 0;
         $('#notifDot').classList.add('hidden');
         renderNotifications();
+        window.api.inboxRead(null).then(() => {
+          serverInbox = serverInbox.map((x) => Object.assign({}, x, { read: true }));
+          renderNotifications();
+        }).catch(() => {});
       }
     });
     $('#notifClose').addEventListener('click', () => closeNotif());
@@ -284,16 +289,34 @@
   function renderNotifications() {
     const host = $('#notifList');
     if (!host) return;
-    if (!state.notifications.length) {
-      host.innerHTML = '<div class="empty" style="padding:40px 16px"><strong>没有新通知</strong><p>下载完成、好友消息会出现在这里。</p></div>';
+    const kindLabels = { message: '私信', friend: '好友', achievement: '成就', download: '下载', cloud: '云存档', system: '系统' };
+    const local = state.notifications.map((n) => ({ title: n.title, body: n.body, at: n.at, kind: '本地', read: true }));
+    const server = serverInbox.map((n) => ({
+      title: n.title, body: n.body, at: n.at ? Date.parse(n.at.replace(' ', 'T')) : Date.now(),
+      kind: kindLabels[n.kind] || '通知', read: !!n.read,
+    }));
+    const all = local.concat(server).sort((a, b) => b.at - a.at).slice(0, 50);
+    if (!all.length) {
+      host.innerHTML = '<div class="empty" style="padding:40px 16px"><strong>没有新通知</strong><p>下载完成、好友消息与活动会显示在这里。</p></div>';
       return;
     }
-    host.innerHTML = state.notifications.map((n) => `
-      <div class="notif-item">
-        <div class="t">${escapeHtml(n.title || '通知')}</div>
+    host.innerHTML = '<div class="notif-tools"><span>全部通知</span><button type="button" id="notifReadAll">全部已读</button></div>' + all.map((n) => `
+      <div class="notif-item${n.read ? '' : ' unread'}">
+        <div class="t">${escapeHtml(n.title || '通知')}<span class="notif-kind">${escapeHtml(n.kind || '')}</span></div>
         <div class="b">${escapeHtml(n.body || '')}</div>
         <div class="when">${escapeHtml(TS.util.relTime(new Date(n.at).toISOString()))}</div>
       </div>`).join('');
+    const readAll = $('#notifReadAll');
+    if (readAll) readAll.addEventListener('click', () => {
+      window.api.inboxRead(null).then(() => {
+        serverInbox = serverInbox.map((x) => Object.assign({}, x, { read: true }));
+        renderNotifications();
+        state.notifications.forEach((x) => { x._seen = true; });
+        $('#notifDot').classList.add('hidden');
+        notifUnread = 0;
+        TS.util.toast('已全部标记为已读');
+      }).catch((e) => TS.util.toast(e.message));
+    });
   }
 
   // ---------------------------------------------------------------- 队列 → 下载条
@@ -419,6 +442,19 @@
     });
 
     window.api.on('notification', (n) => pushNotification(n));
+
+    // 服务端统一收件箱：未读数变化时更新铃铛并刷新通知列表
+    window.api.on('inbox-updated', (payload) => {
+      if (!payload) return;
+      serverInbox = payload.items || [];
+      const unread = payload.unread || 0;
+      state.inboxUnread = unread;
+      const panel = $('#notifPanel');
+      if (!panel || panel.classList.contains('hidden')) {
+        if (unread > 0) $('#notifDot').classList.remove('hidden');
+      }
+      renderNotifications();
+    });
 
     window.api.on('navigate', (route) => router.go(route));
 

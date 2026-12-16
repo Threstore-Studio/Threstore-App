@@ -218,6 +218,56 @@ class ApiClient {
     return this.request('POST', `/api/threstore/v1/apps/${appid}/achievements/${encodeURIComponent(code)}/unlock`,
       {}, this.appTokens[appid]);
   }
+
+  // ---------------- 联动：统一收件箱 / 下载进度 / 动态 ----------------
+
+  /** 收件箱：私信 / 好友申请 / 成就 / 下载 / 云存档 聚合 */
+  async inbox() {
+    return this.request('GET', '/api/client/v1/inbox');
+  }
+
+  /** 标记收件箱已读；ids 为空表示全部 */
+  async inboxRead(ids) {
+    return this.request('POST', '/api/client/v1/inbox/read', ids ? { ids } : {});
+  }
+
+  /** 上报下载/安装进度（items: [{appid,name,phase,percent,received,total,speed_bps,eta_sec,status}]） */
+  async reportDownloads(items) {
+    return this.request('POST', '/api/client/v1/downloads/progress', { items });
+  }
+
+  /** 查询账号下所有客户端的下载进度 */
+  async downloads() {
+    return this.request('GET', '/api/client/v1/downloads');
+  }
+
+  /** 清除一条下载记录 */
+  async clearDownload(appid) {
+    return this.request('POST', `/api/client/v1/downloads/${appid}/clear`);
+  }
+
+  /** 好友动态（分页） */
+  async activity(page) {
+    return this.request('GET', `/api/client/v1/activity?page=${page || 1}`);
+  }
+
+  // ---------------- 联动：账户级成就与云存档（无需 app token） ----------------
+
+  async achievementsV1(appid) {
+    return this.request('GET', `/api/client/v1/apps/${appid}/achievements`);
+  }
+
+  async unlockAchievementV1(appid, code) {
+    return this.request('POST', `/api/client/v1/apps/${appid}/achievements/${encodeURIComponent(code)}/unlock`, {});
+  }
+
+  async cloudVersionsV1(appid, name) {
+    return this.request('GET', `/api/client/v1/apps/${appid}/cloud/${encodeURIComponent(name)}/versions`);
+  }
+
+  async cloudRestoreV1(appid, name, version) {
+    return this.request('POST', `/api/client/v1/apps/${appid}/cloud/${encodeURIComponent(name)}/restore`, { version });
+  }
 }
 
 module.exports = { ApiClient };
