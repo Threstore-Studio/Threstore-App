@@ -52,3 +52,24 @@ test('联动：账户级成就与云存档使用 client/v1 前缀', async () => 
   assert.equal(calls[3].route, '/api/client/v1/apps/7/cloud/save.sav/restore');
   assert.deepEqual(calls[3].body, { version: 2 });
 });
+
+test('版本管理：版本列表使用 client/v1 前缀且带账号令牌', async () => {
+  const { api, calls } = mockApi();
+  await api.appBuilds(7);
+  assert.equal(calls[0].method, 'GET');
+  assert.equal(calls[0].route, '/api/client/v1/apps/7/builds');
+});
+
+test('版本管理：安装与下载地址支持指定版本 bid', async () => {
+  const { api, calls } = mockApi();
+  api.appTokens[7] = 'app-tok';
+  await api.appInstall(7, 42);
+  assert.equal(calls[0].route, '/api/threstore/v1/apps/7/install?bid=42');
+  assert.equal(calls[0].body, null);
+  const url = api.buildUrl(7, 42);
+  assert.equal(url, 'http://x/api/threstore/v1/apps/7/build?bid=42');
+  // 不传 bid 时保持原行为
+  await api.appInstall(7);
+  assert.equal(calls[1].route, '/api/threstore/v1/apps/7/install');
+  assert.equal(api.buildUrl(7), 'http://x/api/threstore/v1/apps/7/build');
+});

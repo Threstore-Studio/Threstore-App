@@ -203,12 +203,18 @@ class DownloadManager {
     await this.api.appAuth(username, password, appid);
   }
 
+  /** 某应用可用版本时间线（账号级鉴权），供客户端展示更新/回退列表。 */
+  async builds(appid) {
+    return this.api.appBuilds(appid);
+  }
+
   /**
    * 安装/更新一个应用（异步入队，立即返回）。
    * @param {number} appid
    * @param {string} [name]
+   * @param {number} [bid] 指定要安装/回退到的构建版本 id
    */
-  async install(appid, name) {
+  async install(appid, name, bid) {
     const existing = this.queue.entries.find((e) => String(e.appid) === String(appid));
     if (existing) {
       // 已完成/失败/取消的条目可以直接替换；进行中的不允许重复入队
@@ -219,11 +225,12 @@ class DownloadManager {
       }
     }
     await this._ensureAppToken(appid);
-    const info = await this.api.appInstall(appid);
+    const info = await this.api.appInstall(appid, bid);
     const build = info.build;
     if (!build) throw new Error('该应用还没有可下载的构建。');
 
-    const already = !this.store.needsUpdate(appid, build.id);
+    // 指定 bid 的回退/重装不做"已是最新"跳过：必须真正下载安装目标版本。
+    const already = !bid && !this.store.needsUpdate(appid, build.id);
     if (already && this.store.getInstalled(appid) && this.store.getInstalled(appid).launchExe) {
       return { alreadyUpToDate: true, version: build.version };
     }

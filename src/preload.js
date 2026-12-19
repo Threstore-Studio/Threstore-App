@@ -82,6 +82,9 @@ contextBridge.exposeInMainWorld('api', {
   // 下载
   install: (appid, name) => call('download:install', appid, name),
   update: (appid, name) => call('download:update', appid, name),
+  // 版本管理：列出可用版本 + 安装/回退到指定版本
+  builds: (appid) => call('download:builds', appid),
+  installVersion: (appid, name, bid) => call('download:installVersion', appid, name, bid),
   pause: (appid) => call('download:pause', appid),
   resume: (appid) => call('download:resume', appid),
   cancel: (appid) => call('download:cancel', appid),

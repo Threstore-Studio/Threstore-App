@@ -200,13 +200,22 @@ class ApiClient {
     return data;
   }
 
-  async appInstall(appid) {
-    return this.request('GET', `/api/threstore/v1/apps/${appid}/install`,
+  async appInstall(appid, bid) {
+    // bid 可选：指定要安装/回退到的构建版本 id。
+    const q = bid ? `?bid=${encodeURIComponent(bid)}` : '';
+    return this.request('GET', `/api/threstore/v1/apps/${appid}/install${q}`,
       null, this.appTokens[appid]);
   }
 
-  buildUrl(appid) {
-    return this.baseUrl + `/api/threstore/v1/apps/${appid}/build`;
+  buildUrl(appid, bid) {
+    const q = bid ? `?bid=${encodeURIComponent(bid)}` : '';
+    return this.baseUrl + `/api/threstore/v1/apps/${appid}/build${q}`;
+  }
+
+  /** 账号级：某应用的版本时间线（供更新/回退选择），无需应用令牌。 */
+  async appBuilds(appid) {
+    return this.request('GET', `/api/client/v1/apps/${appid}/builds`,
+      null, this.accountToken);
   }
 
   async achievements(appid) {

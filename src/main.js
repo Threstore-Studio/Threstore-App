@@ -469,6 +469,9 @@ function registerIpc() {
   // ---- 下载 ----
   handle('download:install', (appid, name) => manager.install(appid, name));
   handle('download:update', (appid, name) => manager.install(appid, name));
+  // 版本管理：列出可用版本 + 安装/回退到指定版本
+  handle('download:builds', (appid) => manager.builds(appid));
+  handle('download:installVersion', (appid, name, bid) => manager.install(appid, name, bid));
   handle('download:pause', (appid) => manager.pause(appid));
   handle('download:resume', (appid) => manager.resume(appid));
   handle('download:cancel', (appid) => manager.cancel(appid));

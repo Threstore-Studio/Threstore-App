@@ -99,6 +99,7 @@ window.TS = window.TS || {};
         </div>
         <div class="lib-card-actions">
           ${primaryAction(g)}
+          ${inst ? `<button class="btn btn-ghost" data-act="versions" data-appid="${g.appid}" title="版本管理 / 回退">版本</button>` : ''}
           <button class="btn btn-ghost" data-act="detail" data-appid="${g.appid}">详情</button>
         </div>
       </article>`;
@@ -119,6 +120,7 @@ window.TS = window.TS || {};
         <div class="lib-row-actions">
           ${TS.query.isInstalled(g.appid)
             ? `<button class="btn btn-ghost btn-sm" data-act="launch" data-appid="${g.appid}">启动</button>
+               <button class="btn btn-ghost btn-sm" data-act="versions" data-appid="${g.appid}">版本</button>
                <button class="btn btn-ghost btn-sm" data-act="uninstall" data-appid="${g.appid}">卸载</button>`
             : primaryAction(g)}
           <button class="btn btn-ghost btn-sm" data-act="detail" data-appid="${g.appid}">详情</button>
@@ -290,12 +292,105 @@ window.TS = window.TS || {};
         TS.state.installed = await window.api.installed();
         TS.util.toast('已卸载');
         TS.router.refresh();
+      } else if (act === 'versions') {
+        await openVersions(appid);
       } else if (act === 'detail') {
         TS.openDetail(appid);
       }
     } catch (e) {
       TS.util.toast(e.message);
     }
+  }
+
+  /** 版本历史弹层：时间线展示所有可用版本，支持一键更新 / 回退。 */
+  async function openVersions(appid) {
+    const g = TS.query.gameById(appid);
+    let data;
+    try {
+      data = await window.api.builds(appid);
+    } catch (e) {
+      TS.util.toast('加载版本失败：' + e.message);
+      return;
+    }
+    if (!data || !data.ok) {
+      TS.util.toast((data && data.error) || '暂无可用版本');
+      return;
+    }
+    const builds = data.builds || [];
+    const currentId = data.current_build_id;
+    const installed = TS.query.installedInfo(appid);
+    const currentVer = installed && installed.version ? installed.version : '';
+    const channelLabels = data.channels || {};
+    const latest = builds[0] || null;
+
+    const rows = builds.map((b, i) => {
+      const isCurrentServer = b.id === currentId;
+      const isInstalled = currentVer && String(currentVer) === String(b.version);
+      const badges = [
+        isCurrentServer ? '<span class="vtag now">在用</span>' : '',
+        isInstalled ? '<span class="vtag inst">已安装</span>' : '',
+        i === 0 ? '<span class="vtag latest">最新</span>' : '',
+        b.is_current ? '' : '',
+      ].join('');
+      const act = isInstalled
+        ? '<span class="vstate">当前运行版本</span>'
+        : `<button class="btn btn-sm ${isCurrentServer ? 'btn-primary' : 'btn-ghost'}" data-vbid="${b.id}" data-vver="${escapeHtml(b.version)}">${isCurrentServer ? '更新到此版' : '回退到此版'}</button>`;
+      return `
+        <div class="ver-item ${isInstalled ? 'active' : ''}">
+          <div class="ver-dot"></div>
+          <div class="ver-main">
+            <div class="ver-top"><span class="ver-num">v${escapeHtml(b.version)}</span>${badges}
+              <span class="ver-channel">${escapeHtml(channelLabels[b.channel] || b.channel || '稳定版')}</span></div>
+            ${b.changelog ? `<div class="ver-log">${escapeHtml(b.changelog)}</div>` : ''}
+            <div class="ver-meta">${b.created_at ? escapeHtml(String(b.created_at).slice(0, 16)) : ''} · ${TS.util.fmtBytes(b.bytes)}</div>
+          </div>
+          <div class="ver-act">${act}</div>
+        </div>`;
+    }).join('');
+
+    let o = document.getElementById('versionOverlay');
+    if (!o) {
+      o = document.createElement('div');
+      o.id = 'versionOverlay';
+      o.className = 'detail-overlay hidden';
+      document.body.appendChild(o);
+    }
+    o.innerHTML = `
+      <div class="ver-sheet">
+        <div class="ver-head">
+          <div>
+            <h3>版本管理 · ${escapeHtml((g && g.name) || '应用')}</h3>
+            <p>选择一个版本更新或回退，下载完成后自动安装。当前运行：${currentVer ? 'v' + escapeHtml(currentVer) : '未知'}</p>
+          </div>
+          <button class="ver-close" title="关闭">${TS.util.icons.close}</button>
+        </div>
+        <div class="ver-body">${rows || '<div class="empty"><strong>暂无已发布版本</strong><p>开发者上传版本后即可在此更新或回退。</p></div>'}</div>
+        <div class="ver-foot"><span>提示：回退到旧版本后，下次"检查更新"会提示恢复最新版本。</span></div>
+      </div>`;
+    o.classList.remove('hidden');
+
+    const close = () => { o.classList.add('hidden'); o.innerHTML = ''; };
+    o.querySelector('.ver-close').addEventListener('click', close);
+    o.addEventListener('click', (e) => { if (e.target === o) close(); });
+    const onKey = (e) => { if (e.key === 'Escape') { close(); document.removeEventListener('keydown', onKey); } };
+    document.addEventListener('keydown', onKey);
+
+    o.querySelectorAll('[data-vbid]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const bid = Number(btn.dataset.vbid);
+        const ver = btn.dataset.vver;
+        if (!window.confirm(`确定将「${(g && g.name) || '应用'}」切换到 v${ver} 吗？\n下载安装完成后会覆盖当前版本。`)) return;
+        btn.disabled = true;
+        try {
+          await window.api.installVersion(appid, (g && g.name) || '', bid);
+          TS.util.toast(`已将 v${ver} 加入下载队列`);
+          close();
+        } catch (e) {
+          TS.util.toast(e.message);
+          btn.disabled = false;
+        }
+      });
+    });
   }
 
   TS.views = TS.views || {};
